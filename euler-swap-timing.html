@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Euler Swap Timing</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23131a23'/><path d='M7 12h16l-4-4M25 20H9l4 4' stroke='%23f2b63d' stroke-width='3' fill='none'/></svg>"><style>:root{--bg:#0b0f14;--card:#131a23;--line:#263242;--text:#eef2f7;--dim:#93a1b3;--gold:#f2b63d;--good:#37d39b;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,Segoe UI,sans-serif}
+main{max-width:1100px;margin:auto;padding:24px 16px 60px}h1{margin:0 0 4px;font-size:28px}h2{margin:32px 0 10px;font-size:19px;color:var(--gold)}
+p.sub,.note{color:var(--dim);margin:4px 0 12px}a{color:var(--gold)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}input,button,select{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}input{flex:1;min-width:280px}button{background:var(--gold);color:#111;border:0;font-weight:700;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.card b{display:block;font-size:25px}.card>span{color:var(--dim);font-size:13px}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--dim);font-weight:600}td:first-child,th:first-child{text-align:left}
+.g{color:var(--good)}.r{color:var(--bad)}svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px}#status{color:var(--gold);min-height:22px}
+</style></head><body><main><h1>Euler Swap Timing</h1><p class="sub">What the market says right now, and how each rule would have done for your swaps. <a href="euler-swap-scorecard.html">← Scorecard</a></p>
+<div class="row"><label>Debt size $ <input id="size" type="number" value="9300" style="min-width:110px"></label><label>Cost per swap % <input id="cost" type="number" step="0.01" value="0.05" style="min-width:90px"></label><button id="go">Refresh</button></div><div id="status"></div><div id="out"></div>
+</main><script>
+const RPC='https://ethereum-rpc.publicnode.com',V3='https://v3.euler.finance/v3',CB='https://api.exchange.coinbase.com/products/';
+const VAULTS={'0xd8b27cf359b7d15710a5be299af6e7bf904984c2':{s:'WETH',d:18,cb:'ETH-USD'},'0x797dd80692c3b2dadabce8e30c07fde5307d48a9':{s:'USDC',d:6,stable:1},'0x328646cdfbad730432620d845b8f5a2f7d786c01':{s:'USDtb',d:18,stable:1}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function getJSON(u,o){for(let i=0;i<4;i++){const r=await fetch(u,o);if(r.ok)return r.json();if(r.status!==429)throw Error(r.status+' from '+new URL(u).host);await sleep(1200*(i+1))}throw Error('Rate limited. Wait a minute and reload.')}
+async function call(to,data){const j=await getJSON(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to,data},'latest']})});if(j.error)throw Error(j.error.message);return j.result}
+async function events(addr){let out=[],cur='';for(let p=0;p<60;p++){const j=await getJSON(`${V3}/activity/accounts/${addr}/events?chainId=1&category=borrowing%2Clending%2Cliquidations&eventType=borrow%2Cdeposit%2Cliquidation%2Cpull_debt%2Crepay%2Cwithdraw&limit=100${cur}`);out.push(...j.data);if(!j.meta.hasMore||!j.meta.nextCursor)return out;cur='&cursor='+encodeURIComponent(j.meta.nextCursor)}return out}
+const ready=new Set();
+async function learnVault(v){v=v.toLowerCase();if(VAULTS[v])return;try{const asset='0x'+(await call(v,'0x38d52e0f')).slice(-40);const d=Number(BigInt(await call(asset,'0x313ce567')));const h=(await call(asset,'0x95d89b41')).slice(2);const n=parseInt(h.slice(64,128),16);const s=decodeURIComponent(h.slice(128,128+n*2).replace(/../g,'%$&'));const base={WETH:'ETH',wstETH:'ETH',WBTC:'BTC',cbBTC:'BTC'}[s]||s;VAULTS[v]={s,d,stable:/USD|DAI/i.test(s)?1:0,cb:/USD|DAI/i.test(s)?null:base+'-USD',approx:base!==s&&s!=='WETH'}}catch(e){VAULTS[v]={s:v.slice(0,8),d:18}}}
+function findSwaps(ev){const tx={};for(const e of ev)(tx[e.txHash]=tx[e.txHash]||[]).push(e);const swaps=[],plain=[];
+ for(const [hash,list] of Object.entries(tx)){const sum={};for(const e of list){const v=e.vault.toLowerCase(),a=(e.assets||[]).find(x=>x.kind==='assets');if(!a||!VAULTS[v])continue;const k=e.type+'|'+v;sum[k]=(sum[k]||0)+Number(a.amountRaw)/10**VAULTS[v].d}
+  const of=t=>Object.keys(sum).filter(k=>k.startsWith(t+'|')).map(k=>({v:k.split('|')[1],n:sum[k]}));
+  const time=new Date(list[0].timestamp),b=of('borrow'),r=of('repay'),w=of('withdraw'),d=of('deposit');let hit=null;
+  if(b.length&&r.length&&b[0].v!==r[0].v){const dust=d.find(x=>x.v===b[0].v);hit={kind:'Debt',from:r[0].v,to:b[0].v,outAmt:r[0].n,inAmt:b[0].n-(dust?dust.n:0),grossIn:b[0].n}}
+  else if(w.length&&d.length&&w[0].v!==d[0].v&&!b.length&&!r.length)hit={kind:'Collateral',from:w[0].v,to:d[0].v,outAmt:w[0].n,inAmt:d[0].n,grossIn:d[0].n};
+  if(hit)swaps.push({...hit,time,hash});else for(const e of list){const v=e.vault.toLowerCase(),a=(e.assets||[]).find(x=>x.kind==='assets');if(a&&VAULTS[v])plain.push({type:e.type,v,n:Number(a.amountRaw)/10**VAULTS[v].d,time,hash})}}
+ swaps.sort((a,b)=>a.time-b.time);
+ for(const s of swaps){const F=VAULTS[s.from],T=VAULTS[s.to];if(!!F.stable===!!T.stable){s.scored=false;continue}s.scored=true;s.vol=F.stable?T:F;s.volV=F.stable?s.to:s.from;
+  s.units=F.stable?s.inAmt:s.outAmt;s.usd=F.stable?s.outAmt:s.inAmt;s.price=s.usd/s.units;
+  s.shortOpen=s.kind==='Debt'?!!F.stable:null;
+  s.buy=s.kind==='Debt'?!F.stable:!!F.stable}
+ return{swaps,plain}}
+function roundTrips(swaps,plain){const trips=[],open={};for(const s of swaps){if(s.kind!=='Debt'||!s.scored)continue;const k=s.volV;if(s.shortOpen)open[k]=s;else if(open[k]){const o=open[k];const extra=plain.filter(p=>p.type==='borrow'&&p.v===k&&p.time>o.time&&p.time<s.time).reduce((a,p)=>a+p.n,0);
+   const paid=plain.filter(p=>p.type==='repay'&&p.v===k&&p.time>o.time&&p.time<s.time).reduce((a,p)=>a+p.n,0);
+   const interest=Math.max(0,s.units+paid-o.grossIn-extra);const share=Math.min(o.units,s.units);
+   const gross=(o.price-s.price)*share;trips.push({o,c:s,units:share,extra,interest,gross,net:gross-interest*s.price,pct:(o.price-s.price)/o.price});delete open[k]}}
+ return{trips,open:Object.values(open)}}
+const candleCache={};
+async function candleAt(pair,t){const s=Math.floor(t/1000/60)*60;const j=await getJSON(`${CB}${pair}/candles?granularity=60&start=${new Date((s-300)*1000).toISOString()}&end=${new Date((s+60)*1000).toISOString()}`);await sleep(130);if(!j.length)return null;j.sort((a,b)=>Math.abs(a[0]-s)-Math.abs(b[0]-s));return j[0][4]}
+async function candles(pair,gran,days){const end=Math.floor(Date.now()/1000),start=end-days*86400;const m=new Map();for(let a=start;a<end;a+=gran*300){const b=Math.min(end,a+gran*299);const j=await getJSON(`${CB}${pair}/candles?granularity=${gran}&start=${new Date(a*1000).toISOString()}&end=${new Date(b*1000).toISOString()}`);for(const c of j)m.set(c[0],{t:c[0],l:c[1],h:c[2],o:c[3],c:c[4]});await sleep(130)}return[...m.values()].sort((x,y)=>x.t-y.t)}
+const apy=async v=>Math.exp(Number(BigInt(await call(v,'0x7c3a00fd')))/1e27*31556952)-1;
+const $=id=>document.getElementById(id),money=n=>(n<0?'−$':'$')+Math.abs(n).toLocaleString(undefined,{maximumFractionDigits:0}),sg=n=>`<span class="${n>=0?'g':'r'}">${n>=0?'+':''}${money(n)}</span>`;
+const ema=(a,n)=>{let e=a[0];const k=2/(n+1);return a.map(v=>e=v*k+e*(1-k))};
+function rsi(a,n=14){let u=0,d=0;return a.map((v,i)=>{if(!i)return 50;const c=v-a[i-1],w=Math.min(i,n);u+=(Math.max(c,0)-u)/w;d+=(Math.max(-c,0)-d)/w;return d?100-100/(1+u/d):100})}
+const group=(c,sec)=>{const out=[];for(const k of c){const t=k.t-k.t%sec,l=out[out.length-1];if(l&&l.t===t){l.c=k.c;l.n++}else out.push({t,c:k.c,n:1})}return out};
+/* state 1 = owe ETH (short), 0 = owe USDC */
+const cross=(f,s)=>c=>{const a=ema(c,f),b=ema(c,s);return a.map((v,i)=>v<b[i]?1:0)};
+const band=(hi,lo)=>c=>{let s=0;return rsi(c).map(v=>{if(v>hi)s=1;else if(v<lo)s=0;return s})};
+const RULES=[['EMA 5/21, 1-hour',3600,cross(5,21)],['EMA 20/50, 1-hour',3600,cross(20,50)],['EMA 5/21, 4-hour',14400,cross(5,21)],['EMA 20/50, 4-hour',14400,cross(20,50)],['RSI 70/45, 1-hour',3600,band(70,45)],['RSI 65/45, 4-hour',14400,band(65,45)]];
+function test(k,state,sec,from,to,cost,carry){let pnl=0,n=0,trade=null,wins=0,trips=0,prev=0;for(let i=from;i<to;i++){const s=state[i-1],p0=k[i-1].c,p1=k[i].c;if(s!==prev){pnl-=cost;n++;if(s)trade=p0;else if(trade){trips++;if((trade-p0)/trade>2*cost)wins++;trade=null}prev=s}if(s)pnl+=(p0-p1)/p0+carry*sec/31556952}return{pnl,n,wins,trips}}
+async function run(){$('go').disabled=true;$('out').innerHTML='';try{$('status').textContent='Loading 180 days of ETH prices…';
+ const h=await candles('ETH-USD',3600,180);const tick=+(await getJSON(CB+'ETH-USD/ticker')).price;
+ let rw=null,ru=null;try{rw=await apy('0xD8b27CF359b7D15710a5BE299AF6e7Bf904984C2');ru=await apy('0x797DD80692c3b2dAdabCe8e30C07fDE5307D48a9')}catch(e){}
+ const size=+$('size').value||0,cost=(+$('cost').value||0)/100,carry=rw==null?0:ru-rw;
+ const rows=RULES.map(([name,sec,fn])=>{let k=group(h,sec);const now=Math.floor(Date.now()/1000);if(k.length&&k[k.length-1].t+sec>now)k.pop();const st=fn(k.map(x=>x.c));const a=Math.min(60,k.length-2),m=Math.floor((a+k.length)/2);
+   let since=st.length-1;while(since>0&&st[since-1]===st[since])since--;
+   return{name,now:st[st.length-1],since:new Date((k[since].t+sec)*1000),all:test(k,st,sec,a+1,k.length,cost,carry),e:test(k,st,sec,a+1,m,cost,carry),l:test(k,st,sec,m,k.length,cost,carry)}});
+ rows.sort((a,b)=>b.all.pnl-a.all.pnl);
+ const solid=rows.filter(r=>r.e.pnl>0&&r.l.pnl>0),votes=rows.filter(r=>r.now).length;
+ const c=h.map(x=>x.c),r1=rsi(c).at(-1),chg=n=>(tick/c[c.length-1-n]-1)*100;
+ const hours={};for(const k of h){const hr=new Date(k.t*1000).getHours();(hours[hr]=hours[hr]||[]).push((k.h-k.l)/k.o)}
+ const q=Object.entries(hours).map(([hr,v])=>[+hr,v.reduce((a,b)=>a+b,0)/v.length*100]).sort((a,b)=>a[1]-b[1]);
+ const hl=x=>new Date(2000,0,1,x).toLocaleTimeString([], {hour:'numeric'});
+ let o=`<div class="cards"><div class="card"><span>ETH now</span><b>$${tick.toLocaleString()}</b><span>24h ${chg(24).toFixed(1)}% · 7d ${chg(168).toFixed(1)}% · hourly RSI ${r1.toFixed(0)}</span></div>
+ <div class="card"><span>Rules that currently say "owe ETH"</span><b>${votes} of ${rows.length}</b><span>the rest say "owe USDC"</span></div>
+ <div class="card"><span>Borrow APY right now</span><b>${rw==null?'n/a':`ETH ${(rw*100).toFixed(2)}%`}</b><span>${ru==null?'':`USDC ${(ru*100).toFixed(2)}%`}</span></div></div>
+ <h2>Verdict</h2><div class="card">${solid.length?`<b style="font-size:18px">${solid[0].name} says: owe ${solid[0].now?'ETH':'USDC'}</b><span>It is the best rule that made money in both halves of the test. It has said this since ${solid[0].since.toLocaleString()}. Past results do not promise future ones.</span>`:`<b style="font-size:18px">No rule has a dependable edge right now</b><span>None of them made money in both halves of the last 180 days after costs. Treat every signal below as weak.</span>`}</div>
+ <h2>Rule test, last 180 days</h2><p class="note">Result is compared with simply staying in USDC debt and never swapping, on ${money(size)}, after swap cost and the borrow-rate difference (today's rates applied to the whole period).</p>
+ <div class="wrap"><table><tr><th>Rule</th><th>Says now</th><th>180-day result</th><th>Older half</th><th>Recent half</th><th>Swaps</th><th>Winning round trips</th></tr>${rows.map(r=>`<tr><td>${r.name}</td><td>${r.now?'Owe ETH':'Owe USDC'}</td><td>${sg(r.all.pnl*size)}</td><td>${sg(r.e.pnl*size)}</td><td>${sg(r.l.pnl*size)}</td><td>${r.all.n}</td><td>${r.all.trips?r.all.wins+' of '+r.all.trips:'—'}</td></tr>`).join('')}</table></div>
+ <h2>Time of day (your local time)</h2><p class="note">Quieter hours mean the price moves less while your swap goes through. This says nothing about direction.</p>
+ <div class="cards"><div class="card"><span>Calmest hours</span><b class="g">${q.slice(0,3).map(x=>hl(x[0])).join(', ')}</b></div><div class="card"><span>Wildest hours</span><b class="r">${q.slice(-3).reverse().map(x=>hl(x[0])).join(', ')}</b></div></div>
+ <p class="note">These are mechanical signals, not financial advice. Owing ETH loses money when ETH rises and can bring you closer to liquidation.</p>`;
+ $('out').innerHTML=o;$('status').textContent='Updated '+new Date().toLocaleString()}catch(e){$('status').textContent='Could not load: '+e.message}$('go').disabled=false}
+try{const c=parseFloat(localStorage.getItem('eulerCostPct'));if(c>0)$('cost').value=c.toFixed(2)}catch(e){}
+$('go').onclick=run;run();
+</script></body></html>

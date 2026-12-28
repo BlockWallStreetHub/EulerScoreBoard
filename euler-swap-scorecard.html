@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Euler Swap Scorecard</title><link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%23131a23'/><path d='M7 12h16l-4-4M25 20H9l4 4' stroke='%23f2b63d' stroke-width='3' fill='none'/></svg>"><style>:root{--bg:#0b0f14;--card:#131a23;--line:#263242;--text:#eef2f7;--dim:#93a1b3;--gold:#f2b63d;--good:#37d39b;--bad:#ff6b6b}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 system-ui,Segoe UI,sans-serif}
+main{max-width:1100px;margin:auto;padding:24px 16px 60px}h1{margin:0 0 4px;font-size:28px}h2{margin:32px 0 10px;font-size:19px;color:var(--gold)}
+p.sub,.note{color:var(--dim);margin:4px 0 12px}a{color:var(--gold)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0}input,button,select{font:inherit;padding:9px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--text)}input{flex:1;min-width:280px}button{background:var(--gold);color:#111;border:0;font-weight:700;cursor:pointer}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.card b{display:block;font-size:25px}.card>span{color:var(--dim);font-size:13px}
+.wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--dim);font-weight:600}td:first-child,th:first-child{text-align:left}
+.g{color:var(--good)}.r{color:var(--bad)}svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px}#status{color:var(--gold);min-height:22px}
+</style></head><body><main><h1>Euler Swap Scorecard</h1><p class="sub">How your debt and collateral swaps have actually done, read live from Ethereum. <a href="euler-swap-timing.html">Open Swap Timing →</a></p>
+<div class="row"><input id="addr" value="0x931398C19a02a94a70c86596f998811d071a7e90"><button id="go">Refresh</button></div><div id="status"></div><div id="out"></div>
+</main><script>
+const RPC='https://ethereum-rpc.publicnode.com',V3='https://v3.euler.finance/v3',CB='https://api.exchange.coinbase.com/products/';
+const VAULTS={'0xd8b27cf359b7d15710a5be299af6e7bf904984c2':{s:'WETH',d:18,cb:'ETH-USD'},'0x797dd80692c3b2dadabce8e30c07fde5307d48a9':{s:'USDC',d:6,stable:1},'0x328646cdfbad730432620d845b8f5a2f7d786c01':{s:'USDtb',d:18,stable:1}};
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function getJSON(u,o){for(let i=0;i<4;i++){const r=await fetch(u,o);if(r.ok)return r.json();if(r.status!==429)throw Error(r.status+' from '+new URL(u).host);await sleep(1200*(i+1))}throw Error('Rate limited. Wait a minute and reload.')}
+async function call(to,data){const j=await getJSON(RPC,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'eth_call',params:[{to,data},'latest']})});if(j.error)throw Error(j.error.message);return j.result}
+async function events(addr){let out=[],cur='';for(let p=0;p<60;p++){const j=await getJSON(`${V3}/activity/accounts/${addr}/events?chainId=1&category=borrowing%2Clending%2Cliquidations&eventType=borrow%2Cdeposit%2Cliquidation%2Cpull_debt%2Crepay%2Cwithdraw&limit=100${cur}`);out.push(...j.data);if(!j.meta.hasMore||!j.meta.nextCursor)return out;cur='&cursor='+encodeURIComponent(j.meta.nextCursor)}return out}
+const ready=new Set();
+async function learnVault(v){v=v.toLowerCase();if(VAULTS[v])return;try{const asset='0x'+(await call(v,'0x38d52e0f')).slice(-40);const d=Number(BigInt(await call(asset,'0x313ce567')));const h=(await call(asset,'0x95d89b41')).slice(2);const n=parseInt(h.slice(64,128),16);const s=decodeURIComponent(h.slice(128,128+n*2).replace(/../g,'%$&'));const base={WETH:'ETH',wstETH:'ETH',WBTC:'BTC',cbBTC:'BTC'}[s]||s;VAULTS[v]={s,d,stable:/USD|DAI/i.test(s)?1:0,cb:/USD|DAI/i.test(s)?null:base+'-USD',approx:base!==s&&s!=='WETH'}}catch(e){VAULTS[v]={s:v.slice(0,8),d:18}}}
+function findSwaps(ev){const tx={};for(const e of ev)(tx[e.txHash]=tx[e.txHash]||[]).push(e);const swaps=[],plain=[];
+ for(const [hash,list] of Object.entries(tx)){const sum={};for(const e of list){const v=e.vault.toLowerCase(),a=(e.assets||[]).find(x=>x.kind==='assets');if(!a||!VAULTS[v])continue;const k=e.type+'|'+v;sum[k]=(sum[k]||0)+Number(a.amountRaw)/10**VAULTS[v].d}
+  const of=t=>Object.keys(sum).filter(k=>k.startsWith(t+'|')).map(k=>({v:k.split('|')[1],n:sum[k]}));
+  const time=new Date(list[0].timestamp),b=of('borrow'),r=of('repay'),w=of('withdraw'),d=of('deposit');let hit=null;
+  if(b.length&&r.length&&b[0].v!==r[0].v){const dust=d.find(x=>x.v===b[0].v);hit={kind:'Debt',from:r[0].v,to:b[0].v,outAmt:r[0].n,inAmt:b[0].n-(dust?dust.n:0),grossIn:b[0].n}}
+  else if(w.length&&d.length&&w[0].v!==d[0].v&&!b.length&&!r.length)hit={kind:'Collateral',from:w[0].v,to:d[0].v,outAmt:w[0].n,inAmt:d[0].n,grossIn:d[0].n};
+  if(hit)swaps.push({...hit,time,hash});else for(const e of list){const v=e.vault.toLowerCase(),a=(e.assets||[]).find(x=>x.kind==='assets');if(a&&VAULTS[v])plain.push({type:e.type,v,n:Number(a.amountRaw)/10**VAULTS[v].d,time,hash})}}
+ swaps.sort((a,b)=>a.time-b.time);
+ for(const s of swaps){const F=VAULTS[s.from],T=VAULTS[s.to];if(!!F.stable===!!T.stable){s.scored=false;continue}s.scored=true;s.vol=F.stable?T:F;s.volV=F.stable?s.to:s.from;
+  s.units=F.stable?s.inAmt:s.outAmt;s.usd=F.stable?s.outAmt:s.inAmt;s.price=s.usd/s.units;
+  s.shortOpen=s.kind==='Debt'?!!F.stable:null;
+  s.buy=s.kind==='Debt'?!F.stable:!!F.stable}
+ return{swaps,plain}}
+function roundTrips(swaps,plain){const trips=[],open={};for(const s of swaps){if(s.kind!=='Debt'||!s.scored)continue;const k=s.volV;if(s.shortOpen)open[k]=s;else if(open[k]){const o=open[k];const extra=plain.filter(p=>p.type==='borrow'&&p.v===k&&p.time>o.time&&p.time<s.time).reduce((a,p)=>a+p.n,0);
+   const paid=plain.filter(p=>p.type==='repay'&&p.v===k&&p.time>o.time&&p.time<s.time).reduce((a,p)=>a+p.n,0);
+   const interest=Math.max(0,s.units+paid-o.grossIn-extra);const share=Math.min(o.units,s.units);
+   const gross=(o.price-s.price)*share;trips.push({o,c:s,units:share,extra,interest,gross,net:gross-interest*s.price,pct:(o.price-s.price)/o.price});delete open[k]}}
+ return{trips,open:Object.values(open)}}
+const candleCache={};
+async function candleAt(pair,t){const s=Math.floor(t/1000/60)*60;const j=await getJSON(`${CB}${pair}/candles?granularity=60&start=${new Date((s-300)*1000).toISOString()}&end=${new Date((s+60)*1000).toISOString()}`);await sleep(130);if(!j.length)return null;j.sort((a,b)=>Math.abs(a[0]-s)-Math.abs(b[0]-s));return j[0][4]}
+async function candles(pair,gran,days){const end=Math.floor(Date.now()/1000),start=end-days*86400;const m=new Map();for(let a=start;a<end;a+=gran*300){const b=Math.min(end,a+gran*299);const j=await getJSON(`${CB}${pair}/candles?granularity=${gran}&start=${new Date(a*1000).toISOString()}&end=${new Date(b*1000).toISOString()}`);for(const c of j)m.set(c[0],{t:c[0],l:c[1],h:c[2],o:c[3],c:c[4]});await sleep(130)}return[...m.values()].sort((x,y)=>x.t-y.t)}
+const apy=async v=>Math.exp(Number(BigInt(await call(v,'0x7c3a00fd')))/1e27*31556952)-1;
+const $=id=>document.getElementById(id),money=n=>(n<0?'−$':'$')+Math.abs(n).toLocaleString(undefined,{maximumFractionDigits:2}),sg=n=>`<span class="${n>=0?'g':'r'}">${n>=0?'+':''}${money(n)}</span>`,when=d=>d.toLocaleString([], {month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}),tx=h=>`<a target="_blank" rel="noopener" href="https://etherscan.io/tx/${h}">view</a>`;
+async function analyse(addr){const ev=await events(addr);for(const v of new Set(ev.map(e=>e.vault)))await learnVault(v);const{swaps,plain}=findSwaps(ev);
+ let i=0;for(const s of swaps.filter(s=>s.scored&&s.vol.cb)){$('status').textContent=`Pricing swap ${++i}…`;try{s.mkt=await candleAt(s.vol.cb,+s.time);if(s.mkt&&!s.vol.approx){s.cost=(s.buy?s.price-s.mkt:s.mkt-s.price)*s.units}
+   if(Date.now()-s.time>864e5){const later=await candleAt(s.vol.cb,+s.time+864e5);if(later)s.move=(s.buy?later-s.mkt:s.mkt-later)/s.mkt}}catch(e){}}
+ return{ev,swaps,plain,...roundTrips(swaps,plain)}}
+function chart(c,swaps){const W=1060,H=300,p=44,x0=c[0].t,x1=Math.max(c[c.length-1].t,...swaps.map(w=>w.time/1000)),all=c.map(k=>k.c).concat(swaps.map(w=>w.price)),lo=Math.min(...all)*.98,hi=Math.max(...all)*1.02,X=t=>p+(t-x0)/(x1-x0)*(W-p-12),Y=v=>H-24-(v-lo)/(hi-lo)*(H-36);
+ let s=`<svg viewBox="0 0 ${W} ${H}">`;for(let i=0;i<=4;i++){const v=lo+(hi-lo)*i/4;s+=`<line x1="${p}" x2="${W-12}" y1="${Y(v)}" y2="${Y(v)}" stroke="#263242"/><text x="4" y="${Y(v)+4}" fill="#93a1b3" font-size="11">${v.toFixed(0)}</text>`}
+ s+=`<polyline fill="none" stroke="#f2b63d" stroke-width="1.6" points="${c.map(k=>X(k.t)+','+Y(k.c)).join(' ')}"/>`;
+ for(const w of swaps){const t=w.time/1000;if(t<x0||t>x1)continue;s+=`<circle cx="${X(t)}" cy="${Y(w.price)}" r="5" fill="${w.buy?'#37d39b':'#ff6b6b'}"><title>${when(w.time)} ${w.buy?'bought back':'sold'} ETH at ${money(w.price)}</title></circle>`}
+ for(const i of [0,.5,1]){const t=x0+(x1-x0)*i;s+=`<text x="${X(t)}" y="${H-6}" fill="#93a1b3" font-size="11" text-anchor="${i===0?'start':i===1?'end':'middle'}">${new Date(t*1000).toLocaleDateString([], {month:'short',day:'numeric'})}</text>`}return s+'</svg>'}
+async function run(){const a=$('addr').value.trim();if(!/^0x[0-9a-fA-F]{40}$/.test(a)){$('status').textContent='That is not a wallet address.';return}$('go').disabled=true;$('out').innerHTML='';
+ try{$('status').textContent='Reading your Euler history…';const R=await analyse(a);const{swaps,trips,open}=R;
+  const net=trips.reduce((x,t)=>x+t.net,0),wins=trips.filter(t=>t.net>0).length,priced=swaps.filter(s=>s.cost!=null),cost=priced.reduce((x,s)=>x+s.cost,0),vol=priced.reduce((x,s)=>x+s.usd,0),col=swaps.filter(s=>s.kind==='Collateral'),rated=swaps.filter(s=>s.move!=null);
+  if(vol)try{localStorage.setItem('eulerCostPct',String(cost/vol*100))}catch(e){}
+  let h=`<div class="cards"><div class="card"><span>Closed round trips (net of interest)</span><b>${sg(net)}</b><span>${wins} won, ${trips.length-wins} lost</span></div>
+  <div class="card"><span>Swap cost vs Coinbase price</span><b>${money(cost)}</b><span>${vol?(cost/vol*100).toFixed(2):'0'}% of ${money(vol)} swapped. Already inside the result at left.</span></div>
+  <div class="card"><span>Price went your way 24h later</span><b>${rated.filter(s=>s.move>0).length} of ${rated.length}</b><span>swaps older than one day</span></div>
+  <div class="card"><span>Swaps found</span><b>${swaps.length-col.length} debt · ${col.length} collateral</b><span>${R.ev.length} on-chain events</span></div></div>`;
+  for(const o of open){const j=await getJSON(CB+o.vol.cb+'/ticker');const u=(o.price-+j.price)*o.units;h+=`<h2>Open now</h2><div class="card">You owe ${o.vol.s} (short). Sold at ${money(o.price)}, now ${money(+j.price)}: ${sg(u)} unrealized.</div>`}
+  const eth=swaps.filter(s=>s.scored&&s.vol.s==='WETH');
+  if(eth.length){$('status').textContent='Drawing chart…';const days=Math.min(365,Math.ceil((Date.now()-eth[0].time)/864e5)+2);const c=await candles('ETH-USD',days>60?21600:3600,days);h+=`<h2>Where you swapped</h2><p class="note">Red = sold ETH (took ETH debt). Green = bought it back (returned to stable debt).</p>`+chart(c,eth)}
+  h+=`<h2>Round trips</h2><div class="wrap"><table><tr><th>Opened</th><th>Closed</th><th>ETH</th><th>Sold at</th><th>Bought back</th><th>Move</th><th>Net result</th></tr>${trips.slice().reverse().map(t=>`<tr><td>${when(t.o.time)}</td><td>${when(t.c.time)}</td><td>${t.units.toFixed(3)}</td><td>${money(t.o.price)}</td><td>${money(t.c.price)}</td><td class="${t.pct>0?'g':'r'}">${(t.pct*100).toFixed(2)}%</td><td>${sg(t.net)}</td></tr>`).join('')}</table></div>
+  <p class="note">"Move" is positive when you bought back lower than you sold. Extra ETH you borrowed without swapping is not scored.</p>
+  <h2>Every swap</h2><div class="wrap"><table><tr><th>When</th><th>Type</th><th>From → To</th><th>Your price</th><th>Coinbase</th><th>Cost</th><th>24h later</th><th>Tx</th></tr>${swaps.slice().reverse().map(s=>`<tr><td>${when(s.time)}</td><td>${s.kind}</td><td>${VAULTS[s.from].s} → ${VAULTS[s.to].s}</td><td>${s.price?money(s.price):'—'}</td><td>${s.mkt?money(s.mkt):'—'}</td><td>${s.cost!=null?money(s.cost):'—'}</td><td>${s.move!=null?`<span class="${s.move>0?'g':'r'}">${s.move>0?'+':''}${(s.move*100).toFixed(2)}%</span>`:'too new'}</td><td>${tx(s.hash)}</td></tr>`).join('')}</table></div>`;
+  if(!col.length)h+=`<p class="note">No collateral swaps were found for this wallet on Ethereum. If you make one, it will show up here.</p>`;
+  $('out').innerHTML=h;$('status').textContent='Updated '+when(new Date())+'. A brand-new swap can take a few minutes to appear.'}
+ catch(e){$('status').textContent='Could not load: '+e.message}$('go').disabled=false}
+$('go').onclick=run;run();
+</script></body></html>
