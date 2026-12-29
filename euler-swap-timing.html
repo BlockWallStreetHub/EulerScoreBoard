@@ -7,7 +7,7 @@ p.sub,.note{color:var(--dim);margin:4px 0 12px}a{color:var(--gold)}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}.card b{display:block;font-size:25px}.card>span{color:var(--dim);font-size:13px}
 .wrap{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%;font-size:13.5px}th,td{padding:8px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}th{color:var(--dim);font-weight:600}td:first-child,th:first-child{text-align:left}
 .g{color:var(--good)}.r{color:var(--bad)}svg{width:100%;height:auto;display:block;background:var(--card);border:1px solid var(--line);border-radius:12px}#status{color:var(--gold);min-height:22px}
-</style></head><body><main><h1>Euler Swap Timing</h1><p class="sub">What the market says right now, and how each rule would have done for your swaps. <a href="euler-swap-scorecard.html">← Scorecard</a></p>
+</style></head><body><main><h1>Euler Swap Timing</h1><p class="sub">What the market says right now, and how each rule would have done for your swaps. <a href="index.html">← Scorecard</a></p>
 <div class="row"><label>Debt size $ <input id="size" type="number" value="9300" style="min-width:110px"></label><label>Cost per swap % <input id="cost" type="number" step="0.01" value="0.05" style="min-width:90px"></label><button id="go">Refresh</button></div><div id="status"></div><div id="out"></div>
 </main><script>
 const RPC='https://ethereum-rpc.publicnode.com',V3='https://v3.euler.finance/v3',CB='https://api.exchange.coinbase.com/products/';
